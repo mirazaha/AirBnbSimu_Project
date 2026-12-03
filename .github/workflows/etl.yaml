@@ -83,6 +83,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Vérifie que les secrets existent et ne sont pas vides, AVANT de lancer quoi que ce soit.
+      # Sans cette étape, un secret absent donne une erreur peu lisible (ex. « Invalid endpoint:
+      # https://s3..amazonaws.com » quand AWS_REGION_NAME est vide). Les valeurs ne sont jamais affichées.
+      - name: Vérifier que les secrets sont créés
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_BUCKET_NAME: ${{ secrets.AWS_BUCKET_NAME }}
+          AWS_REGION_NAME: ${{ secrets.AWS_REGION_NAME }}
+        run: |
+          manquants=""
+          for nom in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_BUCKET_NAME AWS_REGION_NAME; do
+            if [ -z "${!nom}" ]; then manquants="$manquants $nom"; fi
+          done
+          if [ -n "$manquants" ]; then
+            echo "::error::Secrets GitHub manquants ou vides :$manquants. À créer dans Settings > Secrets and variables > Actions > Secrets."
+            exit 1
+          fi
+          echo "Tous les secrets nécessaires sont présents."
+
       # Dossier où l'ETL exporte les CSV (monté dans le conteneur)
       - name: Préparer le dossier des exports
         run: mkdir -p data/exports
@@ -128,6 +148,27 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+
+      # Vérifie que les secrets existent et ne sont pas vides, AVANT de lancer quoi que ce soit.
+      # Sans cette étape, un secret absent donne une erreur peu lisible (ex. « Invalid endpoint:
+      # https://s3..amazonaws.com » quand AWS_REGION_NAME est vide). Les valeurs ne sont jamais affichées.
+      - name: Vérifier que les secrets sont créés
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_BUCKET_NAME: ${{ secrets.AWS_BUCKET_NAME }}
+          AWS_REGION_NAME: ${{ secrets.AWS_REGION_NAME }}
+          SUPABASE_CONNECTION_STRING: ${{ secrets.SUPABASE_CONNECTION_STRING }}
+        run: |
+          manquants=""
+          for nom in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_BUCKET_NAME AWS_REGION_NAME SUPABASE_CONNECTION_STRING; do
+            if [ -z "${!nom}" ]; then manquants="$manquants $nom"; fi
+          done
+          if [ -n "$manquants" ]; then
+            echo "::error::Secrets GitHub manquants ou vides :$manquants. À créer dans Settings > Secrets and variables > Actions > Secrets."
+            exit 1
+          fi
+          echo "Tous les secrets nécessaires sont présents."
 
       - name: Préparer les dossiers
         run: mkdir -p data/exports data/sauvegarde
