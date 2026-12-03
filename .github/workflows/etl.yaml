@@ -1,62 +1,84 @@
 # =============================================================================
-# ETL EN SIMULATION (DRY_RUN) — extract -> transform -> load, SANS rien écrire
+# ETL : SIMULATION (sans écriture) ou CHARGEMENT RÉEL (avec écriture)
 # -----------------------------------------------------------------------------
-# Ce workflow lance le pipeline de données (src/etl.py) dans Docker, mais en
-# mode « simulation » (on joue tout, sans rien écrire dans les vraies bases) :
-#   - extract  : SAUTÉ (rien n'est écrit dans S3)
-#   - transform: FAIT POUR DE VRAI (lit S3, nettoie, applique tous les contrôles)
-#   - load     : SAUTÉ (rien n'est écrit dans Supabase) ; à la place, les tables
-#                sont exportées en fichiers CSV, téléchargeables dans GitHub
-#                (onglet Actions > le lancement > « Artifacts »).
+# Ce workflow lance le pipeline de données (src/etl.py) dans Docker.
 #
-# Si les données de S3 sont cassées, le job échoue : c'est le but.
+# DEUX MODES, choisis au lancement manuel (bouton « Run workflow ») :
 #
-# SÉCURITÉ (important) :
-#   - Lancement MANUEL (bouton « Run workflow ») ou AUTOMATIQUE une fois par mois
-#     (simulation seulement). Jamais sur un push ni sur une pull request.
-#   - DRY_RUN est écrit en dur à « true » ci-dessous : aucun réglage ne permet
-#     d'écrire pour de vrai depuis ce fichier.
-#   - Seuls les 4 secrets AWS sont donnés au job (lecture de S3 par transform).
-#     Les secrets SUPABASE_* ne sont PAS fournis : même par erreur, le chargement
-#     dans Supabase ne pourrait pas se connecter.
-#   - Les secrets ne sont pas disponibles sur un fork : ce workflow ne fonctionne
-#     que sur le dépôt où ils ont été créés (Settings > Secrets and variables >
-#     Actions) : AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_BUCKET_NAME,
-#     AWS_REGION_NAME. Idéalement un compte AWS en LECTURE SEULE sur le bucket.
+#   1) simulation (par défaut)  -> job « simulation »
+#        - extract SAUTÉ, load SAUTÉ : rien n'est écrit dans S3 ni Supabase
+#        - transform FAIT POUR DE VRAI (lit S3, nettoie, applique les contrôles)
+#        - les tables sont exportées en CSV (téléchargeables dans GitHub)
+#        - c'est aussi ce que fait le lancement AUTOMATIQUE du 1er de chaque mois
 #
-# Étape suivante (pas encore faite) : un vrai chargement, seulement après avoir
-# rendu le load sûr (tout ou rien) et prévu une sauvegarde.
+#   2) reel                     -> job « chargement-reel »
+#        - DRY_RUN=false : extract (si > 30 jours), transform, puis load dans Supabase
+#        - le load est « tout ou rien » (transaction) : si une erreur survient,
+#          l'ancienne base reste intacte
+#        - AVANT le chargement, une sauvegarde de la base (CSV) est faite et gardée
+#        - exige une VALIDATION HUMAINE (environnement « production », voir plus bas)
+#        - n'est possible QUE depuis la branche main
+#
+# Le lancement automatique (cron) est TOUJOURS une simulation.
+#
+# Si l'ETL ne trouve aucune donnée nouvelle (dernière MAJ < 30 jours), il s'arrête
+# sans rien charger (règle de src/etl.py) : le job reste vert.
+#
+# SECRETS À CRÉER (Settings > Secrets and variables > Actions > Secrets) :
+#   pour la simulation et le réel : AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
+#                                    AWS_BUCKET_NAME, AWS_REGION_NAME
+#   pour le réel seulement        : SUPABASE_CONNECTION_STRING
+#   (le compte AWS du mode réel doit pouvoir ÉCRIRE dans le bucket ; celui de la
+#    simulation n'a besoin que de la lecture)
+#
+# VALIDATION HUMAINE DU MODE RÉEL (à faire une fois, par le propriétaire du dépôt) :
+#   Settings > Environments > New environment « production » > cocher
+#   « Required reviewers » et ajouter au moins une personne. Le job réel attend
+#   alors son feu vert (bouton « Review deployments ») avant de démarrer.
+#   Sans cette règle, le job réel démarre sans validation.
 # =============================================================================
 
-name: ETL en simulation (aucune écriture)
+name: ETL (simulation ou chargement réel)
 
 on:
-  # Lancement manuel : bouton « Run workflow » dans l'onglet Actions
+  # Lancement manuel : bouton « Run workflow » dans l'onglet Actions, avec un choix de mode
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "simulation = rien n'est écrit | reel = écrit dans S3 et Supabase (validation requise)"
+        type: choice
+        options:
+          - simulation
+          - reel
+        default: simulation
 
-  # Lancement AUTOMATIQUE : une fois par mois, le 1er à 03:00 UTC (4 h ou 5 h à Paris).
+  # Lancement AUTOMATIQUE : le 1er de chaque mois à 03:00 UTC (4 h ou 5 h à Paris).
   # Format cron : minute heure jour-du-mois mois jour-de-la-semaine.
-  # C'est toujours une SIMULATION (DRY_RUN=true plus bas) : rien n'est écrit dans S3 ni Supabase.
-  # Si les données de S3 sont cassées, le job devient rouge et GitHub envoie un e-mail.
+  # TOUJOURS une simulation. Si les données de S3 sont cassées, le job devient rouge
+  # et GitHub envoie un e-mail.
   # Notes GitHub : lu sur la branche main uniquement ; peut démarrer avec quelques minutes
   # de retard ; désactivé automatiquement après 60 jours sans activité sur un dépôt public.
   schedule:
     - cron: "0 3 1 * *"
 
-# Le job ne peut que lire le code du dépôt
+# Les jobs ne peuvent que lire le code du dépôt
 permissions:
   contents: read
 
-# Un seul lancement à la fois (évite deux ETL en parallèle)
+# Un seul lancement à la fois (évite deux ETL en parallèle, simulation ou réel)
 concurrency:
   group: etl
   cancel-in-progress: false
 
 jobs:
-  etl-a-blanc:
-    name: Pipeline ETL en mode simulation (DRY_RUN)
+  # ---------------------------------------------------------------------------
+  # JOB 1 : SIMULATION (aucune écriture, aucun secret Supabase)
+  # Tourne pour : le cron, et le lancement manuel avec mode = simulation.
+  # ---------------------------------------------------------------------------
+  simulation:
+    name: ETL en simulation (aucune écriture)
+    if: github.event_name != 'workflow_dispatch' || inputs.mode == 'simulation'
     runs-on: ubuntu-latest
-    # Garde-fou : le job est coupé s'il dépasse 45 minutes
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -65,11 +87,8 @@ jobs:
       - name: Préparer le dossier des exports
         run: mkdir -p data/exports
 
-      # Construit l'image de l'ETL puis la lance une fois.
-      #   -e DRY_RUN=true : mode simulation (rien n'est écrit)
-      #   -e AWS_... : seulement les 4 secrets AWS (lecture de S3)
-      #   -v ... : récupère data/exports du conteneur dans le dépôt de la machine
-      # Les secrets sont lus depuis l'environnement du job (jamais écrits dans ce fichier).
+      # DRY_RUN=true est écrit EN DUR : ce job ne peut pas écrire pour de vrai.
+      # Seuls les 4 secrets AWS sont fournis (lecture de S3 par transform).
       - name: Lancer l'ETL en simulation
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
@@ -95,3 +114,71 @@ jobs:
           path: data/exports/
           retention-days: 7
           if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
+  # JOB 2 : CHARGEMENT RÉEL (écrit dans S3 et dans Supabase)
+  # Tourne seulement pour : lancement MANUEL, mode = reel, depuis la branche main.
+  # L'environnement « production » permet d'exiger une validation humaine.
+  # ---------------------------------------------------------------------------
+  chargement-reel:
+    name: ETL en chargement réel (écrit dans les bases)
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'reel' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Préparer les dossiers
+        run: mkdir -p data/exports data/sauvegarde
+
+      # SAUVEGARDE : copie de toutes les tables de Supabase en CSV, AVANT d'écrire.
+      # Si cette étape échoue, le chargement n'a pas lieu (les étapes suivantes sont
+      # sautées). Les fichiers sont gardés 30 jours (voir l'étape de dépôt plus bas).
+      - name: Sauvegarder la base Supabase (CSV)
+        env:
+          SUPABASE_CONNECTION_STRING: ${{ secrets.SUPABASE_CONNECTION_STRING }}
+        run: |
+          docker compose --profile etl run -T --rm --build \
+            -e SUPABASE_CONNECTION_STRING \
+            -v "${{ github.workspace }}/data/sauvegarde:/app/sauvegarde" \
+            etl python - <<'PYTHON'
+          import os
+          import pandas as pd
+          from sqlalchemy import create_engine, inspect, text
+          moteur = create_engine(os.environ["SUPABASE_CONNECTION_STRING"])
+          tables = inspect(moteur).get_table_names()
+          assert tables, "Aucune table trouvée dans Supabase : sauvegarde impossible"
+          for table in tables:
+              df = pd.read_sql(text(f'SELECT * FROM "{table}"'), moteur)
+              df.to_csv(f"/app/sauvegarde/{table}.csv", index=False)
+              print(f"sauvegarde {table}: {len(df)} lignes")
+          PYTHON
+
+      # Dépose la sauvegarde AVANT de charger, pour qu'elle existe même si la suite échoue
+      - name: Conserver la sauvegarde (30 jours)
+        uses: actions/upload-artifact@v4
+        with:
+          name: sauvegarde-supabase-avant-chargement
+          path: data/sauvegarde/
+          retention-days: 30
+          if-no-files-found: error
+
+      # DRY_RUN=false : vrai lancement. Si la dernière MAJ de S3 a moins de 30 jours,
+      # l'ETL s'arrête sans rien charger (règle de src/etl.py).
+      - name: Lancer l'ETL en chargement réel
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_BUCKET_NAME: ${{ secrets.AWS_BUCKET_NAME }}
+          AWS_REGION_NAME: ${{ secrets.AWS_REGION_NAME }}
+          SUPABASE_CONNECTION_STRING: ${{ secrets.SUPABASE_CONNECTION_STRING }}
+        run: |
+          docker compose --profile etl run --rm --build \
+            -e DRY_RUN=false \
+            -e AWS_ACCESS_KEY_ID \
+            -e AWS_SECRET_ACCESS_KEY \
+            -e AWS_BUCKET_NAME \
+            -e AWS_REGION_NAME \
+            -e SUPABASE_CONNECTION_STRING \
+            etl
