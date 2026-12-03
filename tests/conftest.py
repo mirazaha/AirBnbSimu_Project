@@ -118,6 +118,8 @@ def fausse_lecture_sql(sql, *args, **kwargs):
         return _districts()
     if "FROM neighborhoods" in q:
         return _neighborhoods()
+    if "l.n_amenities, ROUND(AVG(ls.price)" in q:  # prix moyen selon le nombre d'équipements
+        return pd.DataFrame({"n_amenities": [5, 15, 25, 35], "prix_moyen": [80.0, 110.0, 150.0, 190.0]})
     if "n_amenities FROM listings" in q:
         return pd.DataFrame({"n_amenities": [10, 20, 30]})
     if "GROUP BY 1, 2, 3, 4, 5" in q:

@@ -16,7 +16,7 @@ PAGES = [
     "app.py",
     "pages/0_La location courte durée.py",
     "pages/1_La location bail classique.py",
-    "pages/2_Simulateur.py",
+    "pages/2_Simulateur de revenu.py",
 ]
 
 
@@ -56,12 +56,12 @@ def test_location_courte_duree_accepte_un_filtre():
 
 
 def test_simulateur_propose_le_formulaire():
-    at = charger("pages/2_Simulateur.py")
+    at = charger("pages/2_Simulateur de revenu.py")
     assert "Simuler" in [b.label for b in at.button]
 
 
 def test_simulateur_calcule_une_simulation():
-    at = charger("pages/2_Simulateur.py")
+    at = charger("pages/2_Simulateur de revenu.py")
     bouton = next(b for b in at.button if b.label == "Simuler")
     at = bouton.click().run()
     assert not at.exception, f"Le simulateur a planté : {messages(at.exception)}"
